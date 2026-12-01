@@ -274,12 +274,23 @@ impl Studio {
         self.choose(&ids[next]);
     }
 
+    fn set_zoom(&mut self, zoom: Option<f64>) {
+        self.zoom_ms = zoom;
+        self.reveal(self.playhead);
+    }
+
     fn reveal(&mut self, ms: f64) {
         let span = self.span();
         let duration = self.duration();
+        if span >= duration {
+            self.origin = 0.0;
+            return;
+        }
+        let max_origin = (duration - span).max(0.0);
         if ms < self.origin || ms > self.origin + span {
-            let max_origin = (duration - span).max(0.0);
             self.origin = (ms - span * 0.28).clamp(0.0, max_origin);
+        } else {
+            self.origin = self.origin.clamp(0.0, max_origin);
         }
     }
 
@@ -773,8 +784,10 @@ fn stage(mut state: Signal<Studio>, stacked: bool) -> Element {
     };
     let playhead = state.read().playhead;
     let duration = recording.duration_ms as f64;
-    let origin = state.read().origin;
     let span = state.read().span();
+    let origin = view_origin(state.read().origin, span, duration);
+    let window_end = origin + span;
+    let scrub = playhead.clamp(origin, window_end);
     let playing = state.read().playing;
     let speed = state.read().speed;
     let follow = state.read().follow;
@@ -897,10 +910,10 @@ fn stage(mut state: Signal<Studio>, stacked: bool) -> Element {
                 input {
                     class: "scrub",
                     r#type: "range",
-                    min: "0",
-                    max: "{duration}",
+                    min: "{origin}",
+                    max: "{window_end}",
                     step: "20",
-                    value: "{playhead}",
+                    value: "{scrub}",
                     oninput: move |event| {
                         if let Ok(ms) = event.value().parse::<f64>() {
                             state.write().seek(ms);
@@ -1032,11 +1045,7 @@ fn zoom_chip(
     rsx! {
         button {
             class: if current == value { "chip on" } else { "chip" },
-            onclick: move |_| {
-                state.write().zoom_ms = value;
-                let head = state.read().playhead;
-                state.write().reveal(head);
-            },
+            onclick: move |_| state.write().set_zoom(value),
             "{label}"
         }
     }
@@ -1558,17 +1567,28 @@ fn monitor_copy(
     }
 }
 
+fn view_origin(origin: f64, span: f64, duration: f64) -> f64 {
+    let span = if duration > 0.0 { span.min(duration) } else { span };
+    origin.clamp(0.0, (duration - span).max(0.0))
+}
+
 fn waveform_bars(peaks: &[f32], origin: f64, span: f64, duration: f64, count: usize) -> Vec<f32> {
-    if peaks.is_empty() || duration <= 0.0 {
-        return vec![0.0; count];
+    if peaks.is_empty() || duration <= 0.0 || span <= 0.0 || count == 0 {
+        return vec![4.0; count];
     }
     let mut bars = Vec::with_capacity(count);
+    let last = peaks.len() - 1;
     for index in 0..count {
         let start = origin + span * index as f64 / count as f64;
         let end = origin + span * (index + 1) as f64 / count as f64;
-        let from = ((start / duration) * peaks.len() as f64).floor() as usize;
-        let to =
-            (((end / duration) * peaks.len() as f64).ceil() as usize).clamp(from + 1, peaks.len());
+        if end <= 0.0 || start >= duration {
+            bars.push(4.0);
+            continue;
+        }
+        let from = ((start.max(0.0) / duration) * peaks.len() as f64).floor() as usize;
+        let to = ((end.min(duration) / duration) * peaks.len() as f64).ceil() as usize;
+        let from = from.min(last);
+        let to = to.max(from + 1).min(peaks.len());
         let peak = peaks[from..to].iter().copied().fold(0.0, f32::max);
         bars.push((peak * 100.0).clamp(4.0, 100.0));
     }
@@ -1592,8 +1612,10 @@ fn clock_short(ms: u64) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::Fit;
     use super::fit_for;
+    use super::view_origin;
+    use super::waveform_bars;
+    use super::Fit;
 
     #[test]
     fn layout_follows_the_window() {
@@ -1602,5 +1624,22 @@ mod tests {
         assert_eq!(fit_for(400.0, 800.0), Fit::Phone);
         assert_eq!(fit_for(218.0, 251.0), Fit::Watch);
         assert_eq!(fit_for(400.0, 200.0), Fit::Watch);
+    }
+
+    #[test]
+    fn all_zoom_starts_at_the_beginning() {
+        let duration = 1_241_026.0;
+        assert_eq!(view_origin(480_000.0, duration, duration), 0.0);
+        assert_eq!(view_origin(480_000.0, 90_000.0, duration), 480_000.0);
+        assert_eq!(view_origin(-20.0, 90_000.0, duration), 0.0);
+        assert_eq!(view_origin(1_200_000.0, 90_000.0, duration), duration - 90_000.0);
+    }
+
+    #[test]
+    fn waveform_ignores_samples_past_the_recording() {
+        let peaks = vec![0.5; 960];
+        let bars = waveform_bars(&peaks, 30_000.0, 1_241_026.0, 1_241_026.0, 120);
+        assert_eq!(bars.len(), 120);
+        assert!(bars.iter().all(|bar| *bar >= 4.0));
     }
 }
