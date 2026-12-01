@@ -1003,11 +1003,11 @@ fn cue_row(
             onclick: move |_| state.write().seek_cue(index),
             span { class: "when", "{srt::clock(start)}" }
             span { class: "mark", style: "background: {theme::speaker_color(&speaker)};" }
-            span {
+            div { class: "said",
                 if !speaker.is_empty() {
                     div { class: "who", style: "color: {theme::speaker_color(&speaker)}", "{speaker}" }
                 }
-                div { class: "said", "{text}" }
+                "{text}"
             }
         }
     }
@@ -1206,7 +1206,7 @@ fn package_pane(mut state: Signal<Studio>) -> Element {
                     rsx! {
                         button {
                             key: "{id}",
-                            class: if on { "chip on" } else { "chip" },
+                            class: if on { "concept on" } else { "concept" },
                             onclick: move |_| state.write().concept = Some(id.clone()),
                             "{item.type_name} · {title}"
                         }
