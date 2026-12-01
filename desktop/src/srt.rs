@@ -5,6 +5,7 @@ pub struct Cue {
     pub end_ms: u64,
     pub speaker: Option<String>,
     pub text: String,
+    #[allow(dead_code)]
     pub raw: String,
 }
 
