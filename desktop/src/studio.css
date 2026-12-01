@@ -81,37 +81,47 @@ button { cursor: pointer; }
 .monitor .who { font-size: 12px; letter-spacing: 0.12em; margin-bottom: 10px; }
 .monitor .line { font-size: 28px; line-height: 1.25; max-width: 46rem; }
 .monitor .wait { color: #6e727c; font-family: "JetBrains Mono", ui-monospace, monospace; }
-.timeline { position: relative; margin: 12px 20px 0; height: 92px; }
-.wave { position: absolute; inset: auto 0 0 0; height: 28px; display: flex; align-items: flex-end; gap: 1px; }
-.wave i { flex: 1; background: #3a3e4a; display: block; min-width: 0; border-radius: 1px 1px 0 0; }
-.wave i.hot { background: #f3f0e8; }
-.cues { position: absolute; inset: 0 0 32px 0; }
-.cue-block {
+.timeline { position: relative; margin: 12px 20px 0; overflow: hidden; }
+.ruler { position: relative; height: 14px; }
+.tick {
+  position: absolute;
+  top: 0;
+  color: #6e727c;
+  font-family: "JetBrains Mono", ui-monospace, monospace;
+  font-size: 10px;
+  line-height: 14px;
+  transform: translateX(-50%);
+  white-space: nowrap;
+}
+.tick.edge { transform: none; }
+.cue-track { position: relative; width: 100%; height: 20px; }
+.cue-track.overlap { height: 36px; }
+.span-block {
   position: absolute;
   z-index: 2;
-  top: 6px;
-  height: 16px;
-  border: 0;
+  height: 12px;
   border-radius: 3px;
-  padding: 0;
   min-width: 2px;
   opacity: 0.92;
+  cursor: pointer;
 }
-.cue-block.lane1 { top: 26px; }
-.cue-block.warn { background: #e07a5f !important; }
+.span-block.warn { background: #e07a5f !important; }
+.span-block.on { outline: 1px solid #f3f0e8; outline-offset: 1px; z-index: 3; }
+.wave { position: relative; height: 28px; margin-top: 6px; display: flex; align-items: flex-end; gap: 1px; }
+.wave i { flex: 1; background: #3a3e4a; display: block; min-width: 0; border-radius: 1px 1px 0 0; }
+.wave i.hot { background: #f3f0e8; }
 .playhead {
   position: absolute;
   z-index: 4;
   top: 0;
   bottom: 0;
-  width: 2px;
-  margin-left: -1px;
+  width: 1px;
   background: #f3f0e8;
   pointer-events: none;
 }
 .scrub {
   position: absolute;
-  z-index: 3;
+  z-index: 1;
   inset: 0;
   width: 100%;
   height: 100%;
@@ -121,9 +131,18 @@ button { cursor: pointer; }
   appearance: none;
   -webkit-appearance: none;
   background: transparent;
+  border: 0;
 }
-.scrub::-webkit-slider-runnable-track { background: transparent; height: 100%; }
-.scrub::-webkit-slider-thumb { -webkit-appearance: none; appearance: none; width: 0; height: 0; background: transparent; }
+.scrub::-webkit-slider-runnable-track,
+.scrub::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+  width: 0;
+  height: 0;
+}
 .transport {
   min-height: 48px;
   display: flex;

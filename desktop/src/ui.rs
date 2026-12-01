@@ -98,6 +98,7 @@ struct Studio {
     busy: bool,
     editing: u32,
     peaks_asked: Vec<String>,
+    listed: Option<usize>,
     width: f64,
     height: f64,
     last_tick: Instant,
@@ -146,6 +147,7 @@ impl Studio {
             busy: false,
             editing: 0,
             peaks_asked: Vec::new(),
+            listed: None,
             width: 1520.0,
             height: 940.0,
             last_tick: Instant::now(),
@@ -277,6 +279,19 @@ impl Studio {
     fn set_zoom(&mut self, zoom: Option<f64>) {
         self.zoom_ms = zoom;
         self.reveal(self.playhead);
+    }
+
+    fn follow_list(&mut self) {
+        let cue = self.cue_at(self.playhead);
+        if cue == self.listed {
+            return;
+        }
+        self.listed = cue;
+        if let Some(index) = cue {
+            dioxus::document::eval(&format!(
+                "document.getElementById('cue-{index}')?.scrollIntoView({{block:'nearest'}});"
+            ));
+        }
     }
 
     fn reveal(&mut self, ms: f64) {
@@ -660,6 +675,7 @@ pub fn App() -> Element {
                 studio.tick_clock();
                 studio.drain_jobs();
                 studio.kick_peaks();
+                studio.follow_list();
             }
         });
     });
@@ -828,6 +844,7 @@ fn stage(mut state: Signal<Studio>, stacked: bool) -> Element {
         names
     };
     let slim = state.read().fit() == Fit::Phone;
+    let marks = ruler_marks(origin, span);
     let blocks: Vec<_> = recording
         .cues
         .iter()
@@ -844,6 +861,7 @@ fn stage(mut state: Signal<Studio>, stacked: bool) -> Element {
             )
         })
         .collect();
+    let stacked_lanes = blocks.iter().any(|block| block.3 > 0);
     let rows: Vec<_> = recording
         .cues
         .iter()
@@ -859,7 +877,7 @@ fn stage(mut state: Signal<Studio>, stacked: bool) -> Element {
                 cue.start_ms,
                 cue.speaker.clone().unwrap_or_default(),
                 cue.text.clone(),
-                active == Some(index) || picked == Some(index),
+                active == Some(index) || (active.is_none() && picked == Some(index)),
             )
         })
         .collect();
@@ -884,9 +902,19 @@ fn stage(mut state: Signal<Studio>, stacked: bool) -> Element {
                 }
             }
             div { class: "timeline",
-                div { class: "cues",
+                div { class: "ruler",
+                    for (left, label) in marks {
+                        span {
+                            class: if left < 4.0 { "tick edge" } else { "tick" },
+                            style: "left: {left}%;",
+                            "{label}"
+                        }
+                    }
+                }
+                div {
+                    class: if stacked_lanes { "cue-track overlap" } else { "cue-track" },
                     for (index, start, end, lane, name, note) in blocks {
-                        {cue_block(state, index, start, end, lane, name, note, origin, span)}
+                        {cue_block(state, index, start, end, lane, name, note, origin, span, active == Some(index))}
                     }
                 }
                 div { class: "wave",
@@ -983,22 +1011,58 @@ fn cue_block(
     note: Assessment,
     origin: f64,
     span: f64,
+    current: bool,
 ) -> Element {
-    let left = ((start as f64 - origin) / span * 100.0).clamp(0.0, 100.0);
-    let width =
-        (((end as f64).min(origin + span) - (start as f64).max(origin)) / span * 100.0).max(0.3);
+    let (left, width) = span_box(start, end, origin, span);
+    let lane = lane.min(1);
+    let top = 4 + lane * 16;
     let warn = note.fast || note.short;
     let color = theme::speaker_color(&speaker);
+    let class = if current {
+        "span-block on"
+    } else if warn {
+        "span-block warn"
+    } else {
+        "span-block"
+    };
     rsx! {
-        button {
-            class: if warn { if lane > 0 { "cue-block lane1 warn" } else { "cue-block warn" } } else if lane > 0 { "cue-block lane1" } else { "cue-block" },
-            style: "left: {left}%; width: {width}%; background: {color};",
+        div {
+            class: "{class}",
+            style: "left: {left}%; width: {width}%; top: {top}px; background: {color};",
             onclick: move |event| {
                 event.stop_propagation();
                 state.write().seek_cue(index);
             },
         }
     }
+}
+
+fn span_box(start: u64, end: u64, origin: f64, span: f64) -> (f64, f64) {
+    let span = span.max(1.0);
+    let visible_start = (start as f64).max(origin);
+    let visible_end = (end as f64).max(visible_start).min(origin + span);
+    let left = ((visible_start - origin) / span * 100.0).clamp(0.0, 100.0);
+    let right = ((visible_end - origin) / span * 100.0).clamp(left, 100.0);
+    (left, right - left)
+}
+
+fn ruler_marks(origin: f64, span: f64) -> Vec<(f64, String)> {
+    let step = if span <= 35_000.0 {
+        5_000.0
+    } else if span <= 100_000.0 {
+        15_000.0
+    } else if span <= 200_000.0 {
+        30_000.0
+    } else {
+        (span / 4.0).max(1.0)
+    };
+    let mut tick = (origin / step).ceil() * step;
+    let mut marks = Vec::new();
+    while tick < origin + span - step * 0.2 && marks.len() < 8 {
+        marks.push(((tick - origin) / span * 100.0, srt::clock(tick as u64)));
+        tick += step;
+    }
+    marks
 }
 
 fn cue_row(
@@ -1613,6 +1677,8 @@ fn clock_short(ms: u64) -> String {
 #[cfg(test)]
 mod tests {
     use super::fit_for;
+    use super::playhead_pct;
+    use super::span_box;
     use super::view_origin;
     use super::waveform_bars;
     use super::Fit;
@@ -1633,6 +1699,20 @@ mod tests {
         assert_eq!(view_origin(480_000.0, 90_000.0, duration), 480_000.0);
         assert_eq!(view_origin(-20.0, 90_000.0, duration), 0.0);
         assert_eq!(view_origin(1_200_000.0, 90_000.0, duration), duration - 90_000.0);
+    }
+
+    #[test]
+    fn caption_span_matches_the_cue_and_holds_the_playhead() {
+        let (left, width) = span_box(78_239, 83_039, 0.0, 90_000.0);
+        let head = playhead_pct(81_110.0, 0.0, 90_000.0);
+        assert!((left - 86.932).abs() < 0.01);
+        assert!((width - 5.333).abs() < 0.01);
+        assert!(head + 0.001 >= left && head <= left + width + 0.001);
+        let (previous, previous_width) = span_box(73_279, 78_589, 0.0, 90_000.0);
+        assert!(left < previous + previous_width);
+        let (clipped, clipped_width) = span_box(10_000, 40_000, 20_000.0, 15_000.0);
+        assert_eq!(clipped, 0.0);
+        assert!((clipped_width - 100.0).abs() < 0.01);
     }
 
     #[test]
