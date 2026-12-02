@@ -81,7 +81,8 @@ button { cursor: pointer; }
 .monitor .who { font-size: 12px; letter-spacing: 0.12em; margin-bottom: 10px; }
 .monitor .line { font-size: 28px; line-height: 1.25; max-width: 46rem; }
 .monitor .wait { color: #6e727c; font-family: "JetBrains Mono", ui-monospace, monospace; }
-.timeline { position: relative; margin: 12px 20px 0; overflow: hidden; }
+.timeline { position: relative; margin: 12px 20px 0; }
+.scale { position: relative; margin-left: 92px; }
 .ruler { position: relative; height: 14px; }
 .tick {
   position: absolute;
@@ -94,18 +95,30 @@ button { cursor: pointer; }
   white-space: nowrap;
 }
 .tick.edge { transform: none; }
-.cue-track { position: relative; width: 100%; height: 20px; }
-.cue-track.overlap { height: 36px; }
+.track { position: relative; height: 18px; margin-bottom: 4px; }
+.track .name {
+  position: absolute;
+  left: -92px;
+  top: 0;
+  width: 84px;
+  height: 18px;
+  line-height: 18px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: "JetBrains Mono", ui-monospace, monospace;
+  font-size: 11px;
+}
+.lane { position: relative; height: 18px; }
 .span-block {
   position: absolute;
   z-index: 2;
-  height: 12px;
+  top: 4px;
+  height: 10px;
   border-radius: 3px;
   min-width: 2px;
-  opacity: 0.92;
   cursor: pointer;
 }
-.span-block.warn { background: #e07a5f !important; }
 .span-block.on { outline: 1px solid #f3f0e8; outline-offset: 1px; z-index: 3; }
 .wave { position: relative; height: 28px; margin-top: 6px; display: flex; align-items: flex-end; gap: 1px; }
 .wave i { flex: 1; background: #3a3e4a; display: block; min-width: 0; border-radius: 1px 1px 0 0; }
@@ -226,4 +239,6 @@ button { cursor: pointer; }
 .slim .monitor .line { font-size: 15px; }
 .slim .head, .slim .transport { padding-left: 12px; padding-right: 12px; }
 .slim .timeline { margin-left: 12px; margin-right: 12px; }
+.slim .scale { margin-left: 0; }
+.slim .track .name { display: none; }
 .phone .stage, .watch .stage { min-height: 0; }

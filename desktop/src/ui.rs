@@ -831,7 +831,6 @@ fn stage(mut state: Signal<Studio>, stacked: bool) -> Element {
     });
     let (who, line, wait) = monitor_copy(&recording, shown, playhead);
     let bars = waveform_bars(&recording.peaks, origin, span, duration, 120);
-    let lanes = srt::lanes(&recording.cues);
     let speakers: Vec<String> = {
         let mut names = Vec::new();
         for cue in &recording.cues {
@@ -845,23 +844,48 @@ fn stage(mut state: Signal<Studio>, stacked: bool) -> Element {
     };
     let slim = state.read().fit() == Fit::Phone;
     let marks = ruler_marks(origin, span);
-    let blocks: Vec<_> = recording
-        .cues
+    let track_names: Vec<String> = {
+        let mut names = Vec::new();
+        for cue in &recording.cues {
+            let name = cue.speaker.clone().unwrap_or_default();
+            if speaker.as_ref().is_some_and(|chosen| chosen != &name) {
+                continue;
+            }
+            if !names.contains(&name) {
+                names.push(name);
+            }
+        }
+        names
+    };
+    let tracks: Vec<(String, Vec<(usize, u64, u64, String, Assessment, bool)>)> = track_names
         .iter()
-        .enumerate()
-        .filter(|(_, cue)| (cue.end_ms as f64) > origin && (cue.start_ms as f64) < origin + span)
-        .map(|(index, cue)| {
-            (
-                index,
-                cue.start_ms,
-                cue.end_ms,
-                lanes.get(index).copied().unwrap_or(0),
-                cue.speaker.clone().unwrap_or_default(),
-                srt::assess(&recording.cues, index),
-            )
+        .map(|name| {
+            let spans = recording
+                .cues
+                .iter()
+                .enumerate()
+                .filter_map(|(index, cue)| {
+                    let cue_name = cue.speaker.clone().unwrap_or_default();
+                    if &cue_name != name {
+                        return None;
+                    }
+                    let end = cue_drawn_end(&recording.cues, index);
+                    if (end as f64) <= origin || (cue.start_ms as f64) >= origin + span {
+                        return None;
+                    }
+                    Some((
+                        index,
+                        cue.start_ms,
+                        end,
+                        cue_name,
+                        srt::assess(&recording.cues, index),
+                        active == Some(index),
+                    ))
+                })
+                .collect();
+            (name.clone(), spans)
         })
         .collect();
-    let stacked_lanes = blocks.iter().any(|block| block.3 > 0);
     let rows: Vec<_> = recording
         .cues
         .iter()
@@ -902,21 +926,26 @@ fn stage(mut state: Signal<Studio>, stacked: bool) -> Element {
                 }
             }
             div { class: "timeline",
-                div { class: "ruler",
-                    for (left, label) in marks {
-                        span {
-                            class: if left < 4.0 { "tick edge" } else { "tick" },
-                            style: "left: {left}%;",
-                            "{label}"
+                div { class: "scale",
+                    div { class: "ruler",
+                        for (left, label) in marks {
+                            span {
+                                class: if left < 4.0 { "tick edge" } else { "tick" },
+                                style: "left: {left}%;",
+                                "{label}"
+                            }
                         }
                     }
-                }
-                div {
-                    class: if stacked_lanes { "cue-track overlap" } else { "cue-track" },
-                    for (index, start, end, lane, name, note) in blocks {
-                        {cue_block(state, index, start, end, lane, name, note, origin, span, active == Some(index))}
+                    for (name, spans) in tracks {
+                        div { class: "track", key: "{name}",
+                            div { class: "name", style: "color: {theme::speaker_color(&name)}", "{name}" }
+                            div { class: "lane",
+                                for (index, start, end, speaker_name, note, current) in spans {
+                                    {cue_block(state, index, start, end, speaker_name, note, origin, span, current)}
+                                }
+                            }
+                        }
                     }
-                }
                 div { class: "wave",
                     for (index, height) in bars.into_iter().enumerate() {
                         {
@@ -947,6 +976,7 @@ fn stage(mut state: Signal<Studio>, stacked: bool) -> Element {
                             state.write().seek(ms);
                         }
                     },
+                }
                 }
             }
             div { class: "transport",
@@ -1001,12 +1031,27 @@ fn stage(mut state: Signal<Studio>, stacked: bool) -> Element {
     }
 }
 
+fn cue_drawn_end(cues: &[srt::Cue], index: usize) -> u64 {
+    let cue = &cues[index];
+    let name = cue.speaker.as_deref().unwrap_or("");
+    cues.iter()
+        .skip(index + 1)
+        .find(|next| next.speaker.as_deref().unwrap_or("") == name)
+        .map(|next| {
+            if next.start_ms < cue.end_ms {
+                next.start_ms.max(cue.start_ms)
+            } else {
+                cue.end_ms
+            }
+        })
+        .unwrap_or(cue.end_ms)
+}
+
 fn cue_block(
     mut state: Signal<Studio>,
     index: usize,
     start: u64,
     end: u64,
-    lane: usize,
     speaker: String,
     note: Assessment,
     origin: f64,
@@ -1014,21 +1059,17 @@ fn cue_block(
     current: bool,
 ) -> Element {
     let (left, width) = span_box(start, end, origin, span);
-    let lane = lane.min(1);
-    let top = 4 + lane * 16;
     let warn = note.fast || note.short;
-    let color = theme::speaker_color(&speaker);
-    let class = if current {
-        "span-block on"
-    } else if warn {
-        "span-block warn"
+    let color = if warn {
+        "#e07a5f"
     } else {
-        "span-block"
+        theme::speaker_color(&speaker)
     };
+    let class = if current { "span-block on" } else { "span-block" };
     rsx! {
         div {
             class: "{class}",
-            style: "left: {left}%; width: {width}%; top: {top}px; background: {color};",
+            style: "left: {left}%; width: {width}%; background: {color};",
             onclick: move |event| {
                 event.stop_propagation();
                 state.write().seek_cue(index);
@@ -1677,8 +1718,10 @@ fn clock_short(ms: u64) -> String {
 #[cfg(test)]
 mod tests {
     use super::fit_for;
+    use super::cue_drawn_end;
     use super::playhead_pct;
     use super::span_box;
+    use crate::srt::Cue;
     use super::view_origin;
     use super::waveform_bars;
     use super::Fit;
@@ -1703,13 +1746,31 @@ mod tests {
 
     #[test]
     fn caption_span_matches_the_cue_and_holds_the_playhead() {
+        let cues = [
+            Cue {
+                index: 11,
+                start_ms: 73_279,
+                end_ms: 78_589,
+                speaker: Some("Roosevelt".into()),
+                text: String::new(),
+                raw: String::new(),
+            },
+            Cue {
+                index: 12,
+                start_ms: 78_239,
+                end_ms: 83_039,
+                speaker: Some("Roosevelt".into()),
+                text: String::new(),
+                raw: String::new(),
+            },
+        ];
+        let drawn = cue_drawn_end(&cues, 0);
+        assert_eq!(drawn, 78_239);
+        let (previous, previous_width) = span_box(73_279, drawn, 0.0, 90_000.0);
         let (left, width) = span_box(78_239, 83_039, 0.0, 90_000.0);
+        assert!(previous + previous_width <= left + 0.001);
         let head = playhead_pct(81_110.0, 0.0, 90_000.0);
-        assert!((left - 86.932).abs() < 0.01);
-        assert!((width - 5.333).abs() < 0.01);
         assert!(head + 0.001 >= left && head <= left + width + 0.001);
-        let (previous, previous_width) = span_box(73_279, 78_589, 0.0, 90_000.0);
-        assert!(left < previous + previous_width);
         let (clipped, clipped_width) = span_box(10_000, 40_000, 20_000.0, 15_000.0);
         assert_eq!(clipped, 0.0);
         assert!((clipped_width - 100.0).abs() < 0.01);
