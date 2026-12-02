@@ -6,7 +6,7 @@
 
 ## Caption studio
 
-The desktop app is a GPUI caption studio: a monitor for the active cue, a timeline of the SRT, and a cue sheet with reading-speed marks.
+The desktop app is a Dioxus caption studio: a monitor for the active cue, a timeline of the SRT, and a cue sheet with reading-speed marks.
 
 ```bash
 cd desktop

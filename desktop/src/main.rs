@@ -5,24 +5,18 @@ mod library;
 mod okf;
 mod plugins;
 mod srt;
-mod studio;
 mod theme;
+mod ui;
 
-use gpui::{App, Bounds, QuitMode, WindowBounds, WindowOptions, prelude::*, px, size};
+use dioxus::desktop::{Config, LogicalSize, WindowBuilder};
+use dioxus::prelude::LaunchBuilder;
 
 fn main() {
-    gpui_platform::application()
-        .with_quit_mode(QuitMode::LastWindowClosed)
-        .run(|cx: &mut App| {
-            studio::bind_keys(cx);
-            let bounds = Bounds::centered(None, size(px(1520.), px(940.)), cx);
-            let mut options = WindowOptions::default().window_bounds(WindowBounds::Windowed(bounds));
-            options.window_min_size = Some(size(px(160.), px(160.)));
-            cx.open_window(
-                options,
-                |window, cx| cx.new(|cx| studio::Studio::new(window, cx)),
-            )
-            .unwrap();
-            cx.activate(true);
-        });
+    let window = WindowBuilder::new()
+        .with_title("Socioscope")
+        .with_inner_size(LogicalSize::new(1520.0, 940.0))
+        .with_min_inner_size(LogicalSize::new(160.0, 160.0));
+    LaunchBuilder::new()
+        .with_cfg(Config::new().with_window(window))
+        .launch(ui::App);
 }
