@@ -281,6 +281,42 @@ impl Studio {
         self.reveal(self.playhead);
     }
 
+    fn scale_width(&self) -> f64 {
+        let gutter = if matches!(self.fit(), Fit::Phone | Fit::Watch) {
+            0.0
+        } else {
+            92.0
+        };
+        let chrome = match self.fit() {
+            Fit::Desk => 620.0,
+            Fit::Tablet if self.width < 980.0 => 228.0,
+            Fit::Tablet => 520.0,
+            Fit::Phone => 24.0,
+            Fit::Watch => 16.0,
+        };
+        (self.width - chrome - gutter).max(80.0)
+    }
+
+    fn on_timeline_wheel(&mut self, dx: f64, dy: f64, pinch: bool, pointer_x: f64) {
+        let width = self.scale_width();
+        let fraction = (pointer_x / width).clamp(0.0, 1.0);
+        let anchor = self.origin + fraction * self.span();
+        if gesture_zooms(dx, dy, pinch) {
+            let (zoom, origin) = zoom_window(
+                self.origin,
+                self.span(),
+                self.duration().max(1.0),
+                anchor,
+                zoom_factor(dy),
+            );
+            self.zoom_ms = zoom;
+            self.origin = origin;
+        } else {
+            self.origin = panned_origin(self.origin, self.span(), self.duration(), dx, width);
+        }
+        self.follow = false;
+    }
+
     fn follow_list(&mut self) {
         let cue = self.cue_at(self.playhead);
         if cue == self.listed {
@@ -926,7 +962,19 @@ fn stage(mut state: Signal<Studio>, stacked: bool) -> Element {
                 }
             }
             div { class: "timeline",
-                div { class: "scale",
+                div {
+                    class: "scale",
+                    onwheel: move |event| {
+                        event.prevent_default();
+                        let delta = event.delta().strip_units();
+                        let point = event.element_coordinates();
+                        state.write().on_timeline_wheel(
+                            delta.x,
+                            delta.y,
+                            event.modifiers().ctrl(),
+                            point.x,
+                        );
+                    },
                     div { class: "ruler",
                         for (left, label) in marks {
                             span {
@@ -1085,6 +1133,35 @@ fn span_box(start: u64, end: u64, origin: f64, span: f64) -> (f64, f64) {
     let left = ((visible_start - origin) / span * 100.0).clamp(0.0, 100.0);
     let right = ((visible_end - origin) / span * 100.0).clamp(left, 100.0);
     (left, right - left)
+}
+
+fn gesture_zooms(dx: f64, dy: f64, pinch: bool) -> bool {
+    pinch || dx.abs() < dy.abs()
+}
+
+fn zoom_factor(delta_y: f64) -> f64 {
+    (1.0 + delta_y * 0.0015).clamp(0.55, 1.8)
+}
+
+fn zoom_window(origin: f64, span: f64, duration: f64, anchor: f64, factor: f64) -> (Option<f64>, f64) {
+    let new_span = (span * factor).clamp(2_000.0, duration.max(2_000.0));
+    if new_span >= duration - 1.0 {
+        return (None, 0.0);
+    }
+    let fraction = if span > 1.0 {
+        ((anchor - origin) / span).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    let max_origin = (duration - new_span).max(0.0);
+    let origin = (anchor - fraction * new_span).clamp(0.0, max_origin);
+    (Some(new_span), origin)
+}
+
+fn panned_origin(origin: f64, span: f64, duration: f64, delta_px: f64, width: f64) -> f64 {
+    let max_origin = (duration - span).max(0.0);
+    let ms = delta_px / width.max(1.0) * span;
+    (origin + ms).clamp(0.0, max_origin)
 }
 
 fn ruler_marks(origin: f64, span: f64) -> Vec<(f64, String)> {
@@ -1719,7 +1796,10 @@ fn clock_short(ms: u64) -> String {
 mod tests {
     use super::fit_for;
     use super::cue_drawn_end;
+    use super::gesture_zooms;
+    use super::panned_origin;
     use super::playhead_pct;
+    use super::zoom_window;
     use super::span_box;
     use crate::srt::Cue;
     use super::view_origin;
@@ -1777,6 +1857,21 @@ mod tests {
     }
 
     #[test]
+    #[test]
+    fn pinch_zooms_around_the_pointer_and_sidescroll_pans() {
+        assert!(gesture_zooms(0.0, -40.0, false));
+        assert!(gesture_zooms(80.0, -4.0, true));
+        assert!(!gesture_zooms(60.0, 4.0, false));
+        let (zoom, origin) = zoom_window(0.0, 90_000.0, 1_241_026.0, 45_000.0, 0.5);
+        assert_eq!(zoom, Some(45_000.0));
+        assert!((origin - 22_500.0).abs() < 0.1);
+        let (zoom, origin) = zoom_window(0.0, 90_000.0, 100_000.0, 10_000.0, 2.0);
+        assert_eq!(zoom, None);
+        assert_eq!(origin, 0.0);
+        assert!((panned_origin(0.0, 90_000.0, 1_241_026.0, 100.0, 900.0) - 10_000.0).abs() < 0.1);
+        assert_eq!(panned_origin(0.0, 1_241_026.0, 1_241_026.0, 200.0, 900.0), 0.0);
+    }
+
     fn waveform_ignores_samples_past_the_recording() {
         let peaks = vec![0.5; 960];
         let bars = waveform_bars(&peaks, 30_000.0, 1_241_026.0, 1_241_026.0, 120);
