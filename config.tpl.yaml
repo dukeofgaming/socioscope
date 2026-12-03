@@ -2,11 +2,18 @@ huggingface_token: "<huggingface token used for downloading the diarization mode
 
 transcription:
   model: "<path to the whisper.cpp ggml model>"
+  engine: whisper
 
+# The studio edits the model id. The Rust CLI uses the sherpa files.
 diarization:
   model: "pyannote/speaker-diarization-3.1"
+  engine: sherpa
+  segmentation_model: "<path to sherpa pyannote segmentation-3.0 model.onnx>"
+  embedding_model: "<path to the speaker embedding onnx model>"
+  num_clusters: -1
+  threshold: 0.5
 
-# The studio edits this file from Config. Both shapes stay in sync.
+# The studio edits this file from Models. Both shapes stay in sync.
 models:
   transcription:
     name: Whisper

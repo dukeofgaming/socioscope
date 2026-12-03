@@ -5,8 +5,10 @@ use dioxus::prelude::*;
 
 use crate::audio;
 use crate::config::{self, PluginSettings};
+use crate::intake;
 use crate::library::{self, Recording};
 use crate::plugins::{self, FallacyHit, Profile};
+use crate::shelf::{self, Row};
 use crate::srt::{self, Assessment};
 use crate::theme;
 
@@ -54,6 +56,9 @@ enum Done {
     Profiles(Result<(String, Vec<Profile>), String>),
     Transcribe(String),
     Import(Result<String, String>),
+    Audio(Result<String, String>),
+    Recorded(Result<String, String>),
+    Shelf(Result<String, String>),
     Peaks { id: String, peaks: Vec<f32> },
 }
 
@@ -102,6 +107,10 @@ struct Studio {
     width: f64,
     height: f64,
     last_tick: Instant,
+    capturing: bool,
+    capture_ms: u64,
+    shelf: Vec<Row>,
+    shelf_busy: Option<String>,
 }
 
 impl Studio {
@@ -151,6 +160,10 @@ impl Studio {
             width: 1520.0,
             height: 940.0,
             last_tick: Instant::now(),
+            capturing: false,
+            capture_ms: 0,
+            shelf: shelf::list(),
+            shelf_busy: None,
         };
         if let Some(id) = selected {
             studio.choose(&id);
@@ -396,6 +409,15 @@ impl Studio {
     }
 
     fn tick_clock(&mut self) {
+        if let Some(err) = intake::poll_failure() {
+            self.capturing = false;
+            self.capture_ms = 0;
+            self.toast = Some(err);
+        }
+        self.capturing = intake::is_live() || intake::stopping();
+        if let Some(elapsed) = intake::elapsed_ms() {
+            self.capture_ms = elapsed;
+        }
         if let Some(err) = output().take_error() {
             self.note = Some(err.clone());
             self.toast = Some(err);
@@ -479,9 +501,36 @@ impl Studio {
                 Done::Import(Ok(id)) => {
                     self.reload_keep();
                     self.choose(&id);
+                    self.screen = Screen::Session;
                     self.toast = Some("Captions imported.".into());
                 }
                 Done::Import(Err(err)) => self.toast = Some(err),
+                Done::Audio(Ok(id)) => {
+                    self.reload_keep();
+                    self.choose(&id);
+                    self.screen = Screen::Session;
+                    self.toast = Some("Audio imported.".into());
+                }
+                Done::Audio(Err(err)) => self.toast = Some(err),
+                Done::Recorded(Ok(id)) => {
+                    self.capturing = false;
+                    self.reload_keep();
+                    self.choose(&id);
+                    self.screen = Screen::Session;
+                    self.toast = Some("Recording saved.".into());
+                }
+                Done::Recorded(Err(err)) => {
+                    self.capturing = false;
+                    self.toast = Some(err);
+                }
+                Done::Shelf(result) => {
+                    self.shelf_busy = None;
+                    self.shelf = shelf::list();
+                    self.toast = Some(match result {
+                        Ok(message) => message,
+                        Err(err) => err,
+                    });
+                }
                 Done::Peaks { id, peaks } => {
                     if let Some(recording) = self
                         .recordings
@@ -612,6 +661,87 @@ impl Studio {
         });
     }
 
+    fn import_audio(&mut self) {
+        std::thread::spawn(|| {
+            let chosen = rfd::FileDialog::new()
+                .add_filter("Audio", &["wav", "mp3", "m4a", "flac", "ogg", "aac", "mp4"])
+                .pick_file();
+            let result = match chosen {
+                Some(path) => intake::import_audio(&path),
+                None => return,
+            };
+            if let Ok(mut jobs) = jobs().lock() {
+                jobs.push(Done::Audio(result));
+            }
+        });
+    }
+
+    fn toggle_capture(&mut self) {
+        if intake::is_live() || intake::stopping() {
+            if intake::stopping() {
+                return;
+            }
+            intake::request_stop();
+            self.toast = Some("Saving the recording…".into());
+            std::thread::spawn(|| {
+                let result = intake::stop_take();
+                if let Ok(mut jobs) = jobs().lock() {
+                    jobs.push(Done::Recorded(result));
+                }
+            });
+            return;
+        }
+        match intake::start_take() {
+            Ok(()) => {
+                self.capturing = true;
+                self.capture_ms = 0;
+                self.toast = Some("Recording. Press Stop when the take is done.".into());
+            }
+            Err(err) => self.toast = Some(err),
+        }
+    }
+
+    fn download_model(&mut self, id: String) {
+        if self.shelf_busy.is_some() {
+            return;
+        }
+        self.shelf_busy = Some(id.clone());
+        self.toast = Some("Downloading…".into());
+        std::thread::spawn(move || {
+            let result = shelf::download(&id);
+            if let Ok(mut jobs) = jobs().lock() {
+                jobs.push(Done::Shelf(result));
+            }
+        });
+    }
+
+    fn use_model(&mut self, id: String) {
+        let choice = match shelf::choice(&id) {
+            Ok(choice) => choice,
+            Err(err) => {
+                self.toast = Some(err);
+                return;
+            }
+        };
+        if let Err(err) = shelf::mark(&id) {
+            self.toast = Some(err);
+            return;
+        }
+        match choice {
+            shelf::Choice::Whisper(path) => {
+                self.whisper = path;
+                self.save(false);
+                self.toast = Some("Whisper is the transcription model.".into());
+            }
+            shelf::Choice::CliOnly { name, engine } => {
+                self.toast = Some(format!(
+                    "{name} is selected for the Rust CLI ({engine}). This studio transcribes with Whisper."
+                ));
+            }
+        }
+        self.shelf = shelf::list();
+    }
+
     fn transcribe(&mut self) {
         let Some(source) = self
             .current()
@@ -715,6 +845,8 @@ pub fn App() -> Element {
             }
         });
     });
+    let capturing = state.read().capturing;
+    let capture_clock = srt::clock(state.read().capture_ms);
     let fit = state.read().fit();
     let models = state.read().screen == Screen::Models;
     let narrow_tablet = state.read().width < 980.0;
@@ -743,6 +875,13 @@ pub fn App() -> Element {
                 Fit::Watch => rsx! { {watch(state)} },
                 Fit::Phone => rsx! { {phone(state)} },
                 _ => rsx! { {columns(state)} },
+            }
+            if capturing {
+                div { class: "capture",
+                    span { class: "dot" }
+                    span { "Recording {capture_clock}" }
+                    button { class: "record slim", onclick: move |_| state.write().toggle_capture(), "Stop" }
+                }
             }
         }
     }
@@ -778,16 +917,30 @@ fn sidebar(mut state: Signal<Studio>) -> Element {
             let on = studio.selected.as_deref() == Some(recording.id.as_str());
             let (fast, short, overlap) = srt::review_counts(&recording.cues);
             let review = fast + short + overlap;
+            let meta = if recording.cues.is_empty() {
+                if recording.source.is_some() {
+                    "Audio, no captions yet".to_string()
+                } else {
+                    "No audio yet".to_string()
+                }
+            } else {
+                format!("{} cues · {review} to review", recording.cues.len())
+            };
             (
                 recording.id,
                 recording.title,
-                format!("{} cues · {review} to review", recording.cues.len()),
+                meta,
                 clock_short(recording.duration_ms),
                 on,
             )
         })
         .collect();
     let toast = studio.toast.clone();
+    let record_label = if studio.capturing {
+        format!("Stop {}", srt::clock(studio.capture_ms))
+    } else {
+        "Record".to_string()
+    };
     rsx! {
         aside { class: "sidebar",
             div { class: "brand",
@@ -821,7 +974,13 @@ fn sidebar(mut state: Signal<Studio>) -> Element {
             }
             div { class: "footer",
                 button { class: "textbtn", onclick: move |_| state.write().screen = Screen::Models, "Models" }
-                button { class: "primary", onclick: move |_| state.write().import_srt(), "Import SRT" }
+                button { class: "textbtn", onclick: move |_| state.write().import_srt(), "Import SRT" }
+                button { class: "textbtn", onclick: move |_| state.write().import_audio(), "Import audio" }
+                button {
+                    class: "record",
+                    onclick: move |_| state.write().toggle_capture(),
+                    "{record_label}"
+                }
                 if let Some(toast) = toast {
                     div { class: "toast", "{toast}" }
                 }
@@ -832,7 +991,7 @@ fn sidebar(mut state: Signal<Studio>) -> Element {
 
 fn stage(mut state: Signal<Studio>, stacked: bool) -> Element {
     let Some(recording) = state.read().current().cloned() else {
-        return rsx! { main { class: "stage", div { class: "monitor", "Import an SRT to open the caption visualizer." } } };
+        return rsx! { main { class: "stage", div { class: "monitor", "Import an SRT, import an audio file, or record a take." } } };
     };
     let playhead = state.read().playhead;
     let duration = recording.duration_ms as f64;
@@ -865,7 +1024,15 @@ fn stage(mut state: Signal<Studio>, stacked: bool) -> Element {
             .iter()
             .position(|cue| cue.start_ms as f64 > playhead)
     });
-    let (who, line, wait) = monitor_copy(&recording, shown, playhead);
+    let (who, line, wait) = if recording.cues.is_empty() {
+        (
+            String::new(),
+            String::new(),
+            "No captions yet. The waveform is the take.".into(),
+        )
+    } else {
+        monitor_copy(&recording, shown, playhead)
+    };
     let bars = waveform_bars(&recording.peaks, origin, span, duration, 120);
     let speakers: Vec<String> = {
         let mut names = Vec::new();
@@ -1548,6 +1715,35 @@ fn models_page(mut state: Signal<Studio>) -> Element {
     let endpoint = state.read().plugins.bonsai_endpoint.clone();
     let fallacies = state.read().plugins.fallacies;
     let dsm = state.read().plugins.dsm;
+    let shelf_busy = state.read().shelf_busy.clone();
+    let cards: Vec<(String, String, String, String, String)> = state
+        .read()
+        .shelf
+        .iter()
+        .map(|row| {
+            let action = if shelf_busy.as_deref() == Some(row.id.as_str()) {
+                "busy"
+            } else if row.state == "ready" {
+                "use"
+            } else {
+                "download"
+            };
+            let status = if row.active {
+                "In use".to_string()
+            } else if row.state == "ready" {
+                "On disk".to_string()
+            } else {
+                "Not downloaded".to_string()
+            };
+            (
+                row.id.clone(),
+                row.name.clone(),
+                format!("{} · {} · {}", row.role, row.runtime, row.size),
+                status,
+                action.to_string(),
+            )
+        })
+        .collect();
     rsx! {
         main { class: "models",
             div { class: "label", "CONFIG" }
@@ -1600,6 +1796,28 @@ fn models_page(mut state: Signal<Studio>) -> Element {
                         studio.editing = studio.editing.saturating_sub(1);
                     },
                 oninput: move |event| state.write().plugins.bonsai_endpoint = event.value(),
+            }
+            div { class: "label", "SHELF" }
+            p { class: "muted", "The same catalog as the Rust CLI. Download stores the weights on this machine. Use on a Whisper model points the studio at that file. A saved Hugging Face token is sent only to huggingface.co." }
+            for (id, name, meta, status, action) in cards {
+                {
+                    let use_id = id.clone();
+                    let download_id = id.clone();
+                    rsx! {
+                        div { class: "card", key: "{id}",
+                            h2 { "{name}" }
+                            div { class: "faint", "{meta}" }
+                            div { class: "mono faint", "{status}" }
+                            if action == "use" {
+                                button { class: "textbtn", onclick: move |_| state.write().use_model(use_id.clone()), "Use" }
+                            } else if action == "download" {
+                                button { class: "textbtn", onclick: move |_| state.write().download_model(download_id.clone()), "Download" }
+                            } else {
+                                div { class: "muted", "Downloading" }
+                            }
+                        }
+                    }
+                }
             }
             button { class: "primary", onclick: move |_| state.write().save(true), "Save" }
             if let Some(toast) = state.read().toast.clone() {
@@ -1857,7 +2075,6 @@ mod tests {
     }
 
     #[test]
-    #[test]
     fn pinch_zooms_around_the_pointer_and_sidescroll_pans() {
         assert!(gesture_zooms(0.0, -40.0, false));
         assert!(gesture_zooms(80.0, -4.0, true));
@@ -1872,6 +2089,7 @@ mod tests {
         assert_eq!(panned_origin(0.0, 1_241_026.0, 1_241_026.0, 200.0, 900.0), 0.0);
     }
 
+    #[test]
     fn waveform_ignores_samples_past_the_recording() {
         let peaks = vec![0.5; 960];
         let bars = waveform_bars(&peaks, 30_000.0, 1_241_026.0, 1_241_026.0, 120);

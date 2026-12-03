@@ -1,9 +1,11 @@
 mod audio;
 mod config;
 mod gguf;
+mod intake;
 mod library;
 mod okf;
 mod plugins;
+mod shelf;
 mod srt;
 mod theme;
 mod ui;

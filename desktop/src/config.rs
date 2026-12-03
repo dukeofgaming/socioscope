@@ -13,6 +13,10 @@ pub struct Models {
 }
 
 impl Models {
+    pub fn saved_token(&self) -> &str {
+        &self.token
+    }
+
     pub fn missing() -> Self {
         Self {
             whisper_path: String::new(),
@@ -136,7 +140,7 @@ pub fn save_studio(
 
 pub fn render(token: &str, whisper_path: &str, diarization_id: &str, plugins: &PluginSettings) -> String {
     format!(
-        "huggingface_token: {}\n\ntranscription:\n  model: {}\n\ndiarization:\n  model: {}\n\nmodels:\n  transcription:\n    name: Whisper\n    engine: whisper.cpp\n    path: {}\n  diarization:\n    name: pyannote speaker diarization\n    engine: pyannote.audio\n    id: {}\n\nplugins:\n  fallacies:\n    enabled: {}\n  dsm:\n    enabled: {}\n\nengines:\n  laya:\n    path: {}\n    command: {}\n  bonsai:\n    path: {}\n    endpoint: {}\n",
+        "huggingface_token: {}\n\ntranscription:\n  model: {}\n  engine: whisper\n\ndiarization:\n  model: {}\n\nmodels:\n  transcription:\n    name: Whisper\n    engine: whisper.cpp\n    path: {}\n  diarization:\n    name: pyannote speaker diarization\n    engine: pyannote.audio\n    id: {}\n\nplugins:\n  fallacies:\n    enabled: {}\n  dsm:\n    enabled: {}\n\nengines:\n  laya:\n    path: {}\n    command: {}\n  bonsai:\n    path: {}\n    endpoint: {}\n",
         quote(token),
         quote(whisper_path),
         quote(diarization_id),

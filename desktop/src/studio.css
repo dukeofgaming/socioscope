@@ -200,8 +200,37 @@ button { cursor: pointer; }
 }
 .chip.on, .chip.on:hover, .primary, .nav button.on { background: #f3f0e8; color: #14161b; font-weight: 650; }
 .chip:hover, .textbtn:hover { background: #1c1f27; color: #f3f0e8; }
-.textbtn, .primary { height: 32px; width: 100%; }
+.textbtn, .primary, .record { height: 32px; width: 100%; }
 .textbtn { border-color: #2a2d36; }
+.record {
+  border: 0;
+  background: #e0453a;
+  color: #fff;
+  font-weight: 650;
+}
+.record:hover { background: #c7372e; }
+.record.slim { width: auto; height: 26px; padding: 0 10px; }
+.capture {
+  position: absolute;
+  z-index: 6;
+  top: 10px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 8px 6px 12px;
+  background: #2a1214;
+  border: 1px solid #e0453a;
+  border-radius: 999px;
+  color: #f3f0e8;
+}
+.capture .dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #e0453a;
+}
 .pane { flex: 1; min-height: 0; overflow: auto; padding: 4px 16px 20px; display: flex; flex-direction: column; gap: 10px; overflow-wrap: anywhere; }
 .concept {
   width: 100%;
