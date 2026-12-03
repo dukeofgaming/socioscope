@@ -102,6 +102,28 @@ pub fn seed(dir: &Path, title: &str, description: &str) -> std::io::Result<()> {
     Ok(())
 }
 
+pub fn seed_audio(dir: &Path, title: &str, description: &str, asset: &str) -> std::io::Result<()> {
+    let title_yaml = yaml_quote(title);
+    let description_yaml = yaml_quote(description);
+    let recording_title = yaml_quote(&format!("{title} audio"));
+    let asset_yaml = yaml_quote(asset);
+    let session = format!(
+        "---\ntype: Session\ntitle: {title_yaml}\ndescription: {description_yaml}\ntags: [session, audio]\nstatus: draft\nresource: ./recording.md\ngenerated: {{ by: \"process:socioscope\", at: \"2026-11-22T00:00:00Z\" }}\n---\n\n{description}\n\nSee the [recording](recording.md).\n"
+    );
+    let recording = format!(
+        "---\ntype: Recording\ntitle: {recording_title}\ndescription: {description_yaml}\ntags: [audio]\nstatus: draft\nresource: ./{asset}\ngenerated: {{ by: \"process:socioscope\", at: \"2026-11-22T00:00:00Z\" }}\nsources:\n  - id: audio\n    resource: ./{asset}\n    title: {asset_yaml}\n---\n\nThe studio plays this audio. Captions appear after a transcription.\n"
+    );
+    let index = format!(
+        "---\nokf_version: \"0.3\"\ntitle: {title_yaml}\ndescription: {description_yaml}\n---\n\n# Session\n\n* [Session](session.md) - {description}\n* [Recording](recording.md) - the audio file\n"
+    );
+    let log = "# Directory Update Log\n\n## 2026-11-22\n* **Creation**: Stored an audio take in an OKF bundle.\n";
+    fs::write(dir.join("index.md"), index)?;
+    fs::write(dir.join("session.md"), session)?;
+    fs::write(dir.join("recording.md"), recording)?;
+    fs::write(dir.join("log.md"), log)?;
+    Ok(())
+}
+
 pub fn parse_document(text: &str) -> (Vec<(String, Value)>, String) {
     let text = text.replace("\r\n", "\n").replace('\r', "\n");
     let trimmed = text.trim_start_matches('\u{feff}');

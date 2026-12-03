@@ -65,12 +65,22 @@ pub fn pretty_path(path: &Path) -> String {
 }
 
 pub fn load_library() -> Vec<Recording> {
-    let root = library_root();
-    let Ok(entries) = fs::read_dir(&root) else {
-        return Vec::new();
-    };
     let mut recordings = Vec::new();
-    for entry in entries.flatten() {
+    collect(&library_root(), 0, &mut recordings);
+    recordings.sort_by(|a, b| a.order.cmp(&b.order).then(a.title.cmp(&b.title)));
+    recordings
+}
+
+fn collect(dir: &Path, depth: usize, out: &mut Vec<Recording>) {
+    if depth > 2 {
+        return;
+    }
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    let mut entries: Vec<_> = entries.flatten().collect();
+    entries.sort_by_key(|entry| entry.file_name());
+    for entry in entries {
         let path = entry.path();
         if !path.is_dir() {
             continue;
@@ -78,12 +88,14 @@ pub fn load_library() -> Vec<Recording> {
         let session_path = path.join("session.json");
         if session_path.exists() {
             if let Some(recording) = load_session(&path, &session_path) {
-                recordings.push(recording);
+                out.push(recording);
             }
+            continue;
+        }
+        if depth < 2 {
+            collect(&path, depth + 1, out);
         }
     }
-    recordings.sort_by(|a, b| a.order.cmp(&b.order).then(a.title.cmp(&b.title)));
-    recordings
 }
 
 pub fn import_srt(source: &Path) -> Result<String, String> {
@@ -91,26 +103,70 @@ pub fn import_srt(source: &Path) -> Result<String, String> {
         .file_stem()
         .and_then(|stem| stem.to_str())
         .unwrap_or("captions");
-    let slug = slugify(name);
-    let dir = library_root().join("imports").join(&slug);
-    fs::create_dir_all(&dir).map_err(|err| err.to_string())?;
+    let title = name.replace(['_', '-'], " ");
+    let (dir, id) = fresh_dir("imports", &slugify(name))?;
     let srt_name = "captions.srt";
     fs::copy(source, dir.join(srt_name)).map_err(|err| err.to_string())?;
-    let title = name.replace(['_', '-'], " ");
-    let session = serde_json::json!({
-        "id": slug,
-        "title": title,
-        "detail": "Imported captions",
-        "srt": srt_name,
-        "order": 100,
-    });
-    fs::write(
-        dir.join("session.json"),
-        serde_json::to_string_pretty(&session).map_err(|err| err.to_string())? + "\n",
-    )
-    .map_err(|err| err.to_string())?;
+    write_session(&dir, &id, &title, "Imported captions", None, Some(srt_name), 0)?;
     okf::seed(&dir, &title, "Imported captions").map_err(|err| err.to_string())?;
-    Ok(slug)
+    Ok(id)
+}
+
+pub fn fresh_dir(group: &str, slug: &str) -> Result<(PathBuf, String), String> {
+    let parent = library_root().join(group);
+    fs::create_dir_all(&parent).map_err(|err| err.to_string())?;
+    let mut index = 0;
+    loop {
+        let name = if index == 0 {
+            slug.to_string()
+        } else {
+            format!("{slug}-{index}")
+        };
+        let dir = parent.join(&name);
+        if !dir.exists() {
+            fs::create_dir_all(&dir).map_err(|err| err.to_string())?;
+            return Ok((dir, format!("{group}/{name}")));
+        }
+        index += 1;
+        if index > 1000 {
+            return Err("Could not find a free session name.".into());
+        }
+    }
+}
+
+pub fn write_session(
+    dir: &Path,
+    id: &str,
+    title: &str,
+    detail: &str,
+    source: Option<&str>,
+    srt: Option<&str>,
+    duration_ms: u64,
+) -> Result<(), String> {
+    let mut session = serde_json::Map::new();
+    session.insert("id".into(), serde_json::json!(id));
+    session.insert("title".into(), serde_json::json!(title));
+    session.insert("detail".into(), serde_json::json!(detail));
+    if let Some(source) = source {
+        session.insert("source".into(), serde_json::json!(source));
+    }
+    if let Some(srt) = srt {
+        session.insert("srt".into(), serde_json::json!(srt));
+    }
+    session.insert("duration_ms".into(), serde_json::json!(duration_ms));
+    session.insert("order".into(), serde_json::json!(100));
+    let text = serde_json::to_string_pretty(&session).map_err(|err| err.to_string())? + "\n";
+    fs::write(dir.join("session.json"), text).map_err(|err| err.to_string())
+}
+
+pub fn store_peaks(dir: &Path, source: &Path) {
+    let peaks = waveform(source, 960);
+    if peaks.is_empty() {
+        return;
+    }
+    if let Ok(text) = serde_json::to_string(&peaks) {
+        let _ = fs::write(dir.join("peaks.json"), text);
+    }
 }
 
 pub fn waveform(path: &Path, buckets: usize) -> Vec<f32> {
@@ -221,7 +277,7 @@ fn resolve(base: &Path, path: &str) -> PathBuf {
     }
 }
 
-fn slugify(name: &str) -> String {
+pub fn slugify(name: &str) -> String {
     let slug: String = name
         .chars()
         .map(|ch| {
@@ -233,5 +289,53 @@ fn slugify(name: &str) -> String {
         })
         .collect();
     let slug = slug.trim_matches('-').to_string();
-    if slug.is_empty() { "captions".to_string() } else { slug }
+    if slug.is_empty() { "session".to_string() } else { slug }
+}
+
+#[cfg(test)]
+pub(crate) fn with_temp_library<T>(f: impl FnOnce(&Path) -> T) -> T {
+    use std::sync::Mutex;
+    use std::time::{SystemTime, UNIX_EPOCH};
+    static LOCK: Mutex<()> = Mutex::new(());
+    let _guard = LOCK.lock().unwrap_or_else(|err| err.into_inner());
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|duration| duration.as_nanos())
+        .unwrap_or(0);
+    let dir = std::env::temp_dir().join(format!("socioscope-lib-{nanos}"));
+    fs::create_dir_all(&dir).unwrap();
+    let previous = std::env::var_os("SOCIOSCOPE_LIBRARY");
+    unsafe {
+        std::env::set_var("SOCIOSCOPE_LIBRARY", &dir);
+    }
+    let result = f(&dir);
+    match previous {
+        Some(value) => unsafe {
+            std::env::set_var("SOCIOSCOPE_LIBRARY", value);
+        },
+        None => unsafe {
+            std::env::remove_var("SOCIOSCOPE_LIBRARY");
+        },
+    }
+    let _ = fs::remove_dir_all(&dir);
+    result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn nested_imports_join_the_library() {
+        with_temp_library(|root| {
+            let dir = root.join("imports").join("opening");
+            fs::create_dir_all(&dir).unwrap();
+            fs::write(dir.join("captions.srt"), "1\n00:00:00,000 --> 00:00:01,000\nHello\n").unwrap();
+            write_session(&dir, "imports/opening", "Opening", "Imported captions", None, Some("captions.srt"), 1000).unwrap();
+            let loaded = load_library();
+            assert_eq!(loaded.len(), 1);
+            assert_eq!(loaded[0].id, "imports/opening");
+            assert_eq!(loaded[0].cues.len(), 1);
+        });
+    }
 }

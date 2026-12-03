@@ -14,11 +14,11 @@ cd desktop
 cargo run --release
 ```
 
-It opens the sample library (Roosevelt's first inaugural, the "ask not" excerpt, and a three-speaker sample). Import any `.srt` from the sidebar. Space plays the session audio and moves the caption with it. The left and right keys move between cues. The window reflows for a tablet, a phone, and a watch-sized frame.
+It opens the sample library (Roosevelt's first inaugural, the "ask not" excerpt, and a three-speaker sample). A session can start from an SRT, an audio file, or a microphone recording. Space plays the session audio and moves the caption with it. The left and right keys move between cues. The window reflows for a tablet, a phone, and a watch-sized frame.
 
 Each session is an [Open Knowledge Format](https://github.com/open-knowledge-format/open-knowledge-format) 0.3 bundle. The Package tab lists the concepts, assets, and log in that bundle.
 
-Models live in `config.yaml` (copy `config.tpl.yaml`). The Models page edits the transcription model path, the diarization model id, and the Hugging Face token. Transcribe locally runs the Python CLI and reads the same file.
+Models live in `config.yaml` (copy `config.tpl.yaml`). The Models page edits the transcription model path, the diarization model id, and the Hugging Face token. The same page lists the Rust CLI catalog: Download fetches a weight, and Use on a Whisper model points the studio at that file. A saved token is sent only when the file is on huggingface.co. Transcribe locally runs the Python CLI and reads the same file.
 
 Two plugins sit in the right pane, and each one can be turned off from Models. Fallacies asks Laya about the open session. DSM-5 asks Laya for evidence themes and keeps a profile for each speaker label across the library. A local Bonsai server can correlate a profile. The panes say what they are: draft evidence, not a diagnosis. Point `engines.laya.path` at a Laya GGUF and, if you want correlation, `engines.bonsai.path` plus `engines.bonsai.endpoint`.
 
